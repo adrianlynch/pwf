@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+VERSION="0.1.0"
+
+usage() {
+  cat <<'EOF'
+usage: pwf [FILE...]
+
+Print resolved file paths, shortening your home directory to ~.
+
+With no FILE arguments, open an fzf file picker from the current directory.
+
+Options:
+  -h, --help     Show this help
+  -v, --version  Show the version
+EOF
+}
+
+die() {
+  printf 'pwf: %s\n' "$*" >&2
+  exit 1
+}
+
+resolve_path() {
+  if command -v realpath >/dev/null 2>&1; then
+    realpath "$1"
+  elif command -v python3 >/dev/null 2>&1; then
+    python3 -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$1"
+  else
+    die "realpath or python3 is required"
+  fi
+}
+
+print_short_path() {
+  resolved="$(resolve_path "$1")"
+
+  case "$resolved" in
+    "$HOME")
+      printf '~\n'
+      ;;
+    "$HOME"/*)
+      printf '~/%s\n' "${resolved#"$HOME"/}"
+      ;;
+    *)
+      printf '%s\n' "$resolved"
+      ;;
+  esac
+}
+
+list_files() {
+  if command -v fd >/dev/null 2>&1; then
+    fd --type f --hidden --follow --exclude .git .
+  elif command -v fdfind >/dev/null 2>&1; then
+    fdfind --type f --hidden --follow --exclude .git .
+  else
+    find . -type f ! -path '*/.git/*' -print 2>/dev/null
+  fi
+}
+
+pick_file() {
+  command -v fzf >/dev/null 2>&1 || die "fzf is required when no FILE is provided"
+
+  selected="$(list_files | fzf --prompt='pwf> ' --height=80% --reverse)"
+  [[ -n "${selected:-}" ]] || exit 1
+
+  print_short_path "$selected"
+}
+
+case "${1:-}" in
+  -h|--help)
+    usage
+    exit 0
+    ;;
+  -v|--version)
+    printf 'pwf %s\n' "$VERSION"
+    exit 0
+    ;;
+esac
+
+if [[ $# -eq 0 ]]; then
+  pick_file
+else
+  for path in "$@"; do
+    print_short_path "$path"
+  done
+fi
